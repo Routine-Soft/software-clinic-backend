@@ -126,6 +126,21 @@ function pagamentoParaDTO(pagamento) {
     }
 }
 
+// "AAAA-MM-DD" (calendário de Brasília) do pagamento manual: o instante gravado (meio-dia) e o intervalo do dia inteiro.
+export function dataDoPagamentoManual(texto, agora = new Date()) {
+    const hoje = agora.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+    const valida = /^\d{4}-\d{2}-\d{2}$/.test(texto ?? '')
+    const meioDia = new Date(`${texto}T12:00:00-03:00`)
+    if (!valida || Number.isNaN(meioDia.getTime()) || meioDia.toISOString().slice(0, 10) !== texto) {
+        throw new AppError('Informe a data do pagamento', 400)
+    }
+    if (texto > hoje) {
+        throw new AppError('A data do pagamento não pode ser no futuro', 400)
+    }
+    const inicio = new Date(`${texto}T00:00:00-03:00`)
+    return { instante: meioDia, dia: { $gte: inicio, $lt: new Date(inicio.getTime() + 24 * 60 * 60 * 1000) } }
+}
+
 // Dias de tolerância para quem está com o pagamento em atraso antes de perder o acesso.
 export const DIAS_DE_TOLERANCIA = 3
 
@@ -698,22 +713,22 @@ export const AssinaturaService = {
     },
 
     // Estende o acesso em PIX_DIAS_DE_ACESSO dias, somando ao que ainda restar do período já pago.
-    async liberarAcessoPix(pagamento) {
+    async liberarAcessoPix(pagamento, pagoEm = new Date()) {
         const assinatura = await AssinaturaModel.findById(pagamento.assinaturaId)
         if (!assinatura) return
 
-        const agora = new Date()
         const temPeriodoPago = (['ativa', 'inadimplente'].includes(assinatura.status) && assinatura.cobranca === 'pix') || assinatura.status === 'cancelada'
         // Pago dentro da tolerância: o novo período conta do vencimento, senão os dias de atraso viram dias grátis.
-        const base = temPeriodoPago && assinatura.proximaCobranca && avaliarAcesso(assinatura, agora).liberado ? assinatura.proximaCobranca : agora
+        const base = temPeriodoPago && assinatura.proximaCobranca && avaliarAcesso(assinatura, pagoEm).liberado ? assinatura.proximaCobranca : pagoEm
 
         // Cobrança recorrente antiga (em atraso, pausada no Mercado Pago) é encerrada para não continuar cobrando ao lado do Pix.
-        if (assinatura.status === 'inadimplente' && assinatura.mercadoPagoPreapprovalId) {
+        // "pendente" só chega aqui pelo pagamento manual: o checkout no cartão que ficou aberto é encerrado também.
+        if (['inadimplente', 'pendente'].includes(assinatura.status) && assinatura.mercadoPagoPreapprovalId) {
             await new PreApproval(getMpClient())
                 .update({ id: assinatura.mercadoPagoPreapprovalId, body: { status: 'cancelled' } })
                 .catch(() => null)
         }
-        if (['inadimplente', 'cancelada'].includes(assinatura.status)) {
+        if (['inadimplente', 'cancelada', 'pendente'].includes(assinatura.status)) {
             assinatura.mercadoPagoPreapprovalId = null
         }
         // Troca para o cartão iniciada e não concluída: com um novo Pix pago, ela é descartada para não cobrar
@@ -732,6 +747,62 @@ export const AssinaturaService = {
         assinatura.proximaCobranca = new Date(base.getTime() + PIX_DIAS_DE_ACESSO * DIA_EM_MS)
         await assinatura.save()
         await enviarPagamentoRecebido(assinatura)
+    },
+
+    // Pix que a clínica mandou direto para a chave do dono da plataforma: o super_admin confirma com a data e o valor.
+    // Vale como um Pix pago no sistema (30 dias, somados ao que ainda restar), entra na receita e libera indicação.
+    async registrarPagamentoManual(tenantId, { dataPagamento, planoId, valor } = {}) {
+        const pagoEm = dataDoPagamentoManual(dataPagamento)
+        const quantia = Number(valor)
+        if (!Number.isFinite(quantia) || quantia <= 0) {
+            throw new AppError('Informe o valor recebido', 400)
+        }
+
+        // Se a clínica também pagou um Pix gerado no sistema, ele é confirmado antes.
+        await this.confirmarPixPendente(tenantId).catch(() => null)
+        const assinatura = await this.obterAssinaturaAtual(tenantId)
+
+        if (['recorrente', 'stripe'].includes(assinatura.cobranca) && assinatura.status === 'ativa') {
+            throw new AppError('A assinatura no cartão está ativa e cobra sozinha. Para receber por Pix, a clínica precisa cancelar o cartão antes.', 409)
+        }
+        if (assinatura.cobranca === 'stripe' && assinatura.status === 'inadimplente') {
+            throw new AppError('A cobrança no cartão internacional ainda está aberta. Peça para a clínica cancelar o cartão antes.', 409)
+        }
+
+        const plano = mongoose.isValidObjectId(planoId)
+            ? await PlanoModel.findOne({ _id: planoId, tipo: 'pago', ativo: true, moeda: { $ne: 'USD' } })
+            : null
+        if (!plano) {
+            throw new AppError('Plano não encontrado ou inativo', 404)
+        }
+
+        // O mesmo dia só entra uma vez, para um clique repetido não dar 60 dias.
+        const repetido = await PagamentoModel.exists({ tenantId, metodo: 'pix_manual', status: 'aprovado', aprovadoEm: pagoEm.dia })
+        if (repetido) {
+            throw new AppError('Já existe um pagamento manual confirmado nesta data', 409)
+        }
+
+        // O QR Code que ficou aberto é cancelado, para a clínica não pagar duas vezes.
+        const abertos = await PagamentoModel.find({ tenantId, status: 'pendente' })
+        for (const aberto of abertos) {
+            await chamarMercadoPago('PUT', `/v1/payments/${aberto.mercadoPagoPaymentId}`, { corpo: { status: 'cancelled' } }).catch(() => null)
+            aberto.status = 'cancelado'
+            await aberto.save()
+        }
+
+        const pagamento = await PagamentoModel.create({
+            tenantId,
+            assinaturaId: assinatura._id,
+            planoId: plano._id,
+            metodo: 'pix_manual',
+            mercadoPagoPaymentId: `manual-${randomUUID()}`,
+            status: 'aprovado',
+            aprovadoEm: pagoEm.instante,
+            valor: quantia,
+        })
+        await this.liberarAcessoPix(pagamento, pagoEm.instante)
+        await IndicacaoService.liberarPeloPagamento(pagamento.tenantId, pagamento._id)
+        return await this.obterAssinaturaAtual(tenantId)
     },
 
     async processarWebhookPreapproval(preapprovalId) {

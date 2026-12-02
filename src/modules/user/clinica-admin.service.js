@@ -129,6 +129,7 @@ function assinaturaParaDTO(assinatura, mapaPlanos) {
         planoId: plano ? { _id: plano._id, nome: plano.nome, tipo: plano.tipo, preco: plano.preco, moeda: plano.moeda ?? 'BRL' } : null,
         dataFimTrial: assinatura.dataFimTrial,
         proximaCobranca: assinatura.proximaCobranca,
+        precoTravado: assinatura.precoTravado ?? null,
         inadimplenteDesde: assinatura.inadimplenteDesde,
         acessoRevogado: !!assinatura.acessoRevogado,
         acesso: acessoDaClinica({ ...assinatura, planoId: plano }),
@@ -255,6 +256,15 @@ export const ClinicaAdminService = {
 
         await AssinaturaService.criarAssinaturaTrial(novoId)
         return admin
+    },
+
+    // Pix recebido por fora (direto na chave): confirma e renova por 30 dias.
+    async pagamentoManual(id, body) {
+        const admin = mongoose.isValidObjectId(id) ? await UserModel.findOne({ _id: id, role: 'admin' }, '_id') : null
+        if (!admin) {
+            throw new AppError('Administrador não encontrado', 404)
+        }
+        return await AssinaturaService.registrarPagamentoManual(admin._id, body)
     },
 
     // Lembretes pelo WhatsApp são um recurso pago (cada mensagem tem custo), por isso só o super_admin liga.

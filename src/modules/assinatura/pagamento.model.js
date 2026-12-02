@@ -8,8 +8,9 @@ const pagamentoSchema = new mongoose.Schema({
     planoId: { type: mongoose.Schema.Types.ObjectId, ref: 'planos', required: true },
 
     // credito: mês pago inteiro com o crédito de indicação, sem passar pelo Mercado Pago.
+    // pix_manual: Pix recebido direto na chave do dono da plataforma e confirmado pelo super_admin.
     // stripe: fatura paga no cartão pelo Stripe (clínicas de fora do Brasil, em dólar).
-    metodo: { type: String, enum: ['pix', 'recorrente', 'credito', 'stripe'], default: 'pix' },
+    metodo: { type: String, enum: ['pix', 'recorrente', 'credito', 'stripe', 'pix_manual'], default: 'pix' },
     mercadoPagoPaymentId: { type: String, required: function () { return this.metodo !== 'stripe' }, index: true },
     stripeInvoiceId: { type: String, default: undefined, unique: true, sparse: true },
     moeda: { type: String, enum: ['BRL', 'USD'], default: 'BRL' },

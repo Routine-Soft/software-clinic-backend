@@ -53,6 +53,11 @@ export const ClinicaAdminController = {
         return reply.send({ data: comAcesso(assinatura), message: 'Plano atualizado com sucesso' })
     },
 
+    async pagamentoManual(req, reply) {
+        const assinatura = await ClinicaAdminService.pagamentoManual(req.params.id, req.body)
+        return reply.send({ data: comAcesso(assinatura), message: 'Pagamento confirmado e assinatura renovada' })
+    },
+
     async redefinirSenha(req, reply) {
         await ClinicaAdminService.redefinirSenha(req.params.id, req.body?.novaSenha)
         return reply.send({ data: null, message: 'Senha redefinida. Passe a nova senha ao administrador da clínica.' })
