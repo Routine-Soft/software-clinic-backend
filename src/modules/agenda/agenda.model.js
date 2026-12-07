@@ -56,10 +56,16 @@ const agendaSchema = new mongoose.Schema({
         pagoEm: { type: Date, default: null },
         // Quem registrou o pagamento (recepção ou administração), para o extrato do Financeiro.
         recebidoPor: { type: mongoose.Schema.Types.ObjectId, ref: 'users', default: null },
+        // O paciente pagou direto ao profissional (não à clínica). O dinheiro não entra no caixa da clínica e o que o
+        // paciente pagou é descontado do repasse do profissional (ver comissao.service).
+        comProfissional: { type: Boolean, default: false },
         // Parte do paciente no atendimento pelo plano, guardada como estava no convênio ao agendar.
         coparticipacao: { type: Number, default: 0 },
     },
     cobrancaId: { type: mongoose.Schema.Types.ObjectId, ref: 'cobrancas', default: null },
+
+    // Marcado pelo próprio paciente no link de agendamento online (já pago pelo Mercado Pago da clínica).
+    agendadoPeloLink: { type: Boolean, default: false },
 
     // Veio de outro sistema pela importação de planilha. Entra sem repasse (comissão zero): o outro sistema já pagou.
     importado: { type: Boolean, default: false },

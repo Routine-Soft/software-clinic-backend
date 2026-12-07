@@ -1,6 +1,8 @@
 import mongoose from 'mongoose'
 import ServicoModel from './servico.model.js'
 import ConvenioModel from '../convenio/convenio.model.js'
+import UserModel from '../user/user.model.js'
+import { ehBrasil } from '../shared/utils/pais.js'
 import { createServicoDTO, updateServicoDTO } from './servico.dto.js'
 import AppError from '../../errors/AppError.js'
 
@@ -49,9 +51,43 @@ async function validarPrecos(servico, tenantId) {
     }
 }
 
+// Serviços padrão do sistema: um para cada avaliação, já cadastrado em toda clínica (a NR-01 só no Brasil).
+// A clínica só ajusta o preço e o repasse.
+const SERVICOS_PADRAO = [
+    { modulo: 'neuropsicologica', nome: 'Avaliação neuropsicológica', soBrasil: false },
+    { modulo: 'nr01', nome: 'Avaliação NR-01 (riscos psicossociais)', soBrasil: true },
+]
+
+// Cria o que faltar. Se a clínica já tem um serviço com o mesmo nome, ele vira o padrão (em vez de repetir).
+async function garantirServicosPadrao(tenantId) {
+    const existentes = await ServicoModel.find({ tenantId, modulo: { $ne: null } }, 'modulo').lean()
+    let faltando = SERVICOS_PADRAO.filter((p) => !existentes.some((s) => s.modulo === p.modulo))
+    if (!faltando.length) return
+    if (faltando.some((p) => p.soBrasil)) {
+        const dono = await UserModel.findById(tenantId, 'pais').lean()
+        if (!ehBrasil(dono?.pais ?? 'BR')) faltando = faltando.filter((p) => !p.soBrasil)
+    }
+    for (const padrao of faltando) {
+        const mesmoNome = await ServicoModel.findOne({ tenantId, nome: padrao.nome, modulo: null })
+            .collation({ locale: 'pt', strength: 1 })
+        if (mesmoNome) {
+            mesmoNome.modulo = padrao.modulo
+            await mesmoNome.save()
+            continue
+        }
+        try {
+            await ServicoModel.create({ nome: padrao.nome, preco: 0, comissao: 0, comissaoTipo: 'percentual', modulo: padrao.modulo, tenantId })
+        } catch (error) {
+            // Duas telas abrindo juntas: a outra já criou.
+            if (error.code !== 11000) throw error
+        }
+    }
+}
+
 export const ServicoService = {
     // Em ordem alfabética, ignorando acento e maiúscula ("Ácido" fica junto do "A").
     async findAll(tenantId) {
+        await garantirServicosPadrao(tenantId)
         return await ServicoModel.find({ tenantId }).collation({ locale: 'pt', strength: 1 }).sort({ nome: 1 })
     },
 
@@ -102,10 +138,14 @@ export const ServicoService = {
     },
 
     async deleteServico(id, tenantId) {
-        const servico = await ServicoModel.findOneAndDelete({ _id: id, tenantId })
+        const servico = await ServicoModel.findOne({ _id: id, tenantId }, 'modulo')
         if (!servico) {
             throw new AppError('Serviço não encontrado', 404)
         }
+        if (servico.modulo) {
+            throw new AppError('Este é um serviço padrão do sistema e não pode ser excluído. Ajuste só o preço e o repasse.', 400)
+        }
+        await ServicoModel.deleteOne({ _id: id, tenantId })
         return null
     },
 }

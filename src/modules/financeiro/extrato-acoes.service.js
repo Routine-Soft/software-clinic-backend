@@ -56,6 +56,10 @@ export const ExtratoAcoesService = {
             }
             agenda.financeiro.pagoEm = body.pago ? new Date() : null
             agenda.financeiro.recebidoPor = body.pago ? usuario.id : null
+            if (!body.pago && agenda.financeiro.comProfissional) {
+                if (agenda.comissao?.pagamentoId) throw new AppError('O repasse deste atendimento já foi pago ao profissional', 409)
+                agenda.financeiro.comProfissional = false
+            }
         }
 
         await agenda.save()

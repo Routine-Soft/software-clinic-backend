@@ -8,7 +8,7 @@ export function regraDoServico(servico, convenioId) {
     return {
         preco: origem.preco ?? 0,
         comissao: origem.comissao ?? 0,
-        comissaoTipo: origem.comissaoTipo ?? 'valor',
+        comissaoTipo: origem.comissaoTipo ?? 'percentual',
         doConvenio: !!linha,
     }
 }

@@ -13,7 +13,10 @@ export const ComissaoController = {
 
     async pagar(req, reply) {
         const pagamento = await ComissaoService.pagar(req.user.tenantId, req.params.profissionalId, req.user.id)
-        return reply.code(201).send({ data: pagamento, message: `Repasse de ${pagamento.profissional.nome} pago` })
+        const message = pagamento.valor < 0
+            ? `Acerto de ${pagamento.profissional.nome} registrado: o profissional devolve à clínica o que recebeu dos pacientes`
+            : `Repasse de ${pagamento.profissional.nome} pago`
+        return reply.code(201).send({ data: pagamento, message })
     },
 
     async historico(req, reply) {

@@ -5,7 +5,10 @@ import mongoose from 'mongoose'
 const comissaoPagamentoSchema = new mongoose.Schema({
     tenantId: { type: mongoose.Schema.Types.ObjectId, ref: 'users', required: true, index: true },
     profissionalId: { type: mongoose.Schema.Types.ObjectId, ref: 'profissionais', required: true },
+    // Valor do acerto: soma dos repasses menos o que o profissional recebeu direto dos pacientes (`descontado`).
+    // Negativo = o profissional devolveu à clínica.
     valor: { type: Number, required: true },
+    descontado: { type: Number, default: 0 },
     quantidade: { type: Number, required: true },
     pagoPor: { type: mongoose.Schema.Types.ObjectId, ref: 'users', required: true },
 }, { timestamps: true });

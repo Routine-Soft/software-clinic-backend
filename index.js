@@ -30,6 +30,9 @@ import { avaliacaoNeuropsicologicaRoutes } from "./src/modules/avaliacao-neurops
 import { termoRoutes } from "./src/modules/termo/termo.routes.js";
 import { anamneseRoutes } from "./src/modules/anamnese/anamnese.routes.js";
 import { whatsappRoutes } from "./src/modules/lembrete-whatsapp/whatsapp.routes.js";
+import { configuracaoRoutes } from "./src/modules/configuracao/configuracao.routes.js";
+import { linkAgendamentoRoutes } from "./src/modules/link-agendamento/link.routes.js";
+import { conferirReservasPendentes } from "./src/modules/link-agendamento/link.service.js";
 import { iniciarLembretesWhatsapp } from "./src/modules/lembrete-whatsapp/lembrete.agendador.js";
 import { iniciarAvisosDeVencimento } from "./src/modules/assinatura/assinatura.agendador.js";
 import { AcompanhamentoService } from "./src/modules/paciente/acompanhamento.service.js";
@@ -78,6 +81,8 @@ await fastify.register(empresaRoutes, { prefix: '/api' })
 await fastify.register(avaliacaoNr01Routes, { prefix: '/api' })
 await fastify.register(servicoRoutes, { prefix: '/api' })
 await fastify.register(agendaRoutes, { prefix: '/api' })
+await fastify.register(configuracaoRoutes, { prefix: '/api' })
+await fastify.register(linkAgendamentoRoutes, { prefix: '/api' })
 await fastify.register(reuniaoRoutes, { prefix: '/api' })
 await fastify.register(indicacaoRoutes, { prefix: '/api' })
 await fastify.register(afiliadoRoutes, { prefix: '/api' })
@@ -107,6 +112,8 @@ const start = async () => {
     // Só no servidor: o ambiente de desenvolvimento usa o mesmo banco e não deve mexer nos dados reais.
     if (process.env.NODE_ENV === 'production') {
       iniciarAvisosDeVencimento(fastify.log)
+      // Link de agendamento: Pix pago com a página fechada também vira agendamento.
+      setInterval(() => { conferirReservasPendentes().catch((erro) => fastify.log.error(erro, 'Falha ao conferir reservas do link')) }, 2 * 60 * 1000)
       AcompanhamentoService.preencherPacientesAntigos()
         .then((n) => { if (n > 0) fastify.log.info(`Acompanhamentos montados para ${n} paciente(s) antigos`) })
         .catch((erro) => fastify.log.error(erro, 'Falha ao montar os acompanhamentos dos pacientes antigos'))

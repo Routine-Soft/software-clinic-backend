@@ -101,7 +101,8 @@ async function recebidoNoPeriodo(tenantId, { inicio, fim }) {
     const ate = instanteDeBrasilia(fim)
     const [[atendimentos], [parcelas], [receitas]] = await Promise.all([
         AgendaModel.aggregate([
-            { $match: { tenantId, cobrancaId: null, 'financeiro.pagoEm': { $gte: desde, $lt: ate } } },
+            // O que o paciente pagou ao profissional não entrou no caixa da clínica: é acertado no repasse.
+            { $match: { tenantId, cobrancaId: null, 'financeiro.comProfissional': { $ne: true }, 'financeiro.pagoEm': { $gte: desde, $lt: ate } } },
             {
                 $group: {
                     _id: null,
@@ -174,6 +175,9 @@ export const FinanceiroService = {
         let faturamento = 0
         let repasse = 0
         let repasseJaPago = 0
+        // Controle por profissional: atendeu, quanto foi pago na recepção, quanto ficou sem pagamento registrado e
+        // quanto o paciente pagou direto a ele (o que ajuda a dona a ver para onde o dinheiro está indo).
+        const porProfissional = new Map()
 
         const entradas = agendas.map((agenda) => {
             const valor = agenda.financeiro?.valor ?? 0
@@ -201,6 +205,23 @@ export const FinanceiroService = {
                 aReceber.quantidade += 1
             }
 
+            const idProf = String(agenda.profissionalId?._id ?? agenda.profissionalId ?? '')
+            if (idProf && !agenda.importado) {
+                const linha = porProfissional.get(idProf) ?? { profissional: { _id: idProf, nome: agenda.profissionalId?.nome ?? null }, atendimentos: 0, faturado: 0, semPagamento: { total: 0, quantidade: 0 }, comProfissional: { total: 0, quantidade: 0 } }
+                linha.atendimentos += 1
+                linha.faturado += valor
+                if (situacao.situacao === 'a_receber') {
+                    linha.semPagamento.total += valor
+                    linha.semPagamento.quantidade += 1
+                }
+                if (agenda.financeiro?.comProfissional) {
+                    const copart = agenda.financeiro.coparticipacao ?? 0
+                    linha.comProfissional.total += copart > 0 ? copart : valor
+                    linha.comProfissional.quantidade += 1
+                }
+                porProfissional.set(idProf, linha)
+            }
+
             const recebidoPor = agenda.financeiro?.recebidoPor
             return {
                 _id: agenda._id,
@@ -217,6 +238,7 @@ export const FinanceiroService = {
                 ...situacao,
                 pagoEm: agenda.financeiro?.pagoEm ?? null,
                 recebidoPor: recebidoPor ? { nome: recebidoPor.nomeCompleto, papel: recebidoPor.role } : null,
+                comProfissional: !!agenda.financeiro?.comProfissional,
                 repasse: arredondar(agenda.comissao?.valor),
                 importado: !!agenda.importado,
             }
@@ -274,13 +296,16 @@ export const FinanceiroService = {
         // Repasses pagos no período (saem do caixa no dia do pagamento)
         const saidasRepasse = repassesPagos.map((p) => ({
             _id: p._id,
-            tipo: 'saida',
+            tipo: p.valor < 0 ? 'entrada' : 'saida',
             origem: 'repasse',
             data: hojeDiaPuro(p.createdAt),
             hora: horaDeBrasilia(p.createdAt),
             profissional: p.profissionalId?.nome ?? null,
             quantidade: p.quantidade,
-            valor: arredondar(p.valor),
+            descontado: arredondar(p.descontado),
+            // Acerto negativo: o profissional devolveu à clínica o que recebeu dos pacientes (entra no caixa).
+            valor: arredondar(Math.abs(p.valor)),
+            devolucao: p.valor < 0,
             situacao: 'pago',
             pagoEm: p.createdAt,
             pagoPor: p.pagoPor?.nomeCompleto ?? null,
@@ -322,6 +347,14 @@ export const FinanceiroService = {
                 .sort((a, b) => b.total - a.total),
             extrato: extrato.slice(0, LIMITE_EXTRATO),
             extratoCortado: extrato.length > LIMITE_EXTRATO,
+            porProfissional: [...porProfissional.values()]
+                .map((l) => ({
+                    ...l,
+                    faturado: arredondar(l.faturado),
+                    semPagamento: { ...l.semPagamento, total: arredondar(l.semPagamento.total) },
+                    comProfissional: { ...l.comProfissional, total: arredondar(l.comProfissional.total) },
+                }))
+                .sort((a, b) => b.semPagamento.total + b.comProfissional.total - (a.semPagamento.total + a.comProfissional.total) || b.atendimentos - a.atendimentos),
         }
     },
 }

@@ -211,8 +211,7 @@ const IMPORTADORES = {
             if (!texto(c.nome)) throw erro('Informe o nome')
             const preco = lerValor(c.preco)
             if (Number.isNaN(preco) || preco < 0) throw erro(`Valor inválido: ${texto(c.preco)}`)
-            const tipo = /(sess|pacote)/.test(normalizar(c.tipo)) ? 'pacote' : 'consulta'
-            const { criado } = await servicos.acharOuCriar(c.nome, { preco: preco ?? 0, tipo })
+            const { criado } = await servicos.acharOuCriar(c.nome, { preco: preco ?? 0 })
             if (!criado) throw jaExiste('Já cadastrado')
         }
     },

@@ -1,7 +1,6 @@
 import mongoose from 'mongoose'
 import AgendaModel from './agenda.model.js'
 import ProfissionalModel from '../profissional/profissional.model.js'
-import ServicoModel from '../servico/servico.model.js'
 import CobrancaModel from '../cobranca/cobranca.model.js'
 import ConvenioModel, { pagaOPlano } from '../convenio/convenio.model.js'
 import UserModel from '../user/user.model.js'
@@ -48,55 +47,11 @@ function gerarDatasRecorrencia(dataInicio, dataFim, diasSemana) {
     return datas
 }
 
-// As sessões de uma série: as próximas `quantas` datas nos dias da semana escolhidos, a partir da data inicial.
-function gerarDatasDasSessoes(dataInicio, quantas, diasSemana) {
-    const datas = []
-    const atual = new Date(dataInicio)
-
-    while (datas.length < quantas) {
-        if (diasSemana.includes(atual.getUTCDay())) {
-            datas.push(new Date(atual))
-        }
-        atual.setUTCDate(atual.getUTCDate() + 1)
-    }
-
-    return datas
-}
-
-// Divide o total em partes iguais, em centavos; o que sobra do arredondamento fica na última.
-function dividirValor(total, partes) {
-    const centavos = Math.round(Number(total) * 100)
-    const parte = Math.floor(centavos / partes)
-    return Array.from({ length: partes }, (_, i) => (i === partes - 1 ? centavos - parte * (partes - 1) : parte) / 100)
-}
-
-// Mesmo dia do mês seguinte; se o mês não tiver esse dia, o último dia dele.
-function somarMeses(data, meses) {
-    const base = new Date(data)
-    const ultimoDia = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + meses + 1, 0)).getUTCDate()
-    return new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + meses, Math.min(base.getUTCDate(), ultimoDia)))
-}
-
 // O plano paga o atendimento: o paciente só deve a coparticipação, se houver.
 async function regraDoConvenio(convenioId, tenantId) {
     const convenio = convenioId ? await ConvenioModel.findOne({ _id: convenioId, tenantId }).lean() : null
     const plano = pagaOPlano(convenio)
     return { plano, coparticipacao: plano ? (convenio.coparticipacao ?? 0) : 0 }
-}
-
-async function criarCobranca({ modo, total, parcelas, vencimento, grupoRecorrenciaId, tenantId }) {
-    const quantas = modo === 'avista' ? 1 : parcelas
-    if (modo === 'parcelado' && (!Number.isInteger(quantas) || quantas < 1 || quantas > 120)) {
-        throw new AppError('Informe a quantidade de parcelas', 400)
-    }
-    const valores = dividirValor(total, quantas)
-    return await CobrancaModel.create({
-        modo,
-        total,
-        grupoRecorrenciaId,
-        tenantId,
-        parcelas: valores.map((valor, i) => ({ numero: i + 1, valor, vencimento: somarMeses(vencimento, i) })),
-    })
 }
 
 // Atendimento realizado: gera a comissão (repasse) pendente do profissional, com a regra que o serviço tem agora.
@@ -187,45 +142,15 @@ export const AgendaService = {
         }
 
         const { diasSemana, dataFim } = body.repetir
-        const servico = await ServicoModel.findOne({ _id: agendaDTO.servicoId, tenantId }, 'tipo qtdDias').lean()
-        // Serviço por sessões: a quantidade vem da receita do paciente e é escolhida ao agendar.
-        const sessoes = servico?.tipo === 'pacote' ? Number(body.repetir.sessoes ?? servico.qtdDias) : null
-        if (servico?.tipo === 'pacote' && (!Number.isInteger(sessoes) || sessoes < 1 || sessoes > 200)) {
-            throw new AppError('Informe a quantidade de sessões', 400)
-        }
-        if (sessoes && !diasSemana?.length) {
-            throw new AppError('Escolha os dias da semana das sessões', 400)
-        }
-        const datas = sessoes ? gerarDatasDasSessoes(agendaDTO.data, sessoes, diasSemana) : gerarDatasRecorrencia(agendaDTO.data, dataFim, diasSemana)
+        const datas = gerarDatasRecorrencia(agendaDTO.data, dataFim, diasSemana)
 
         if (datas.length === 0) {
             throw new AppError('Nenhuma data válida encontrada para a recorrência informada', 400)
         }
 
+        // Cada agendamento da série é uma consulta avulsa, com o seu próprio pagamento.
         const grupoRecorrenciaId = new mongoose.Types.ObjectId()
-
-        // O total da série vem da tela (sessões × preço, com desconto se houver): cada sessão fica com a sua parte,
-        // e é sobre ela que o repasse é calculado.
-        const total = Number(agendaDTO.financeiro.valor)
-        const valores = sessoes ? dividirValor(total, sessoes) : null
-        const modo = plano ? 'sessao' : (body.financeiro.modoPagamento ?? 'sessao')
-        if (sessoes && !['avista', 'sessao', 'parcelado'].includes(modo)) {
-            throw new AppError('Forma de pagar as sessões inválida', 400)
-        }
-        const cobranca = sessoes && total > 0 && modo !== 'sessao'
-            ? await criarCobranca({ modo, total, parcelas: Number(agendaDTO.financeiro.parcelamento), vencimento: agendaDTO.financeiro.vencimento, grupoRecorrenciaId, tenantId })
-            : null
-
-        const documentos = datas.map((data, i) => ({
-            ...agendaDTO,
-            data,
-            tenantId,
-            grupoRecorrenciaId,
-            cobrancaId: cobranca?._id ?? null,
-            financeiro: sessoes
-                ? { ...agendaDTO.financeiro, valor: valores[i], vencimento: data, parcelamento: cobranca?.parcelas.length ?? 1 }
-                : agendaDTO.financeiro,
-        }))
+        const documentos = datas.map((data) => ({ ...agendaDTO, data, tenantId, grupoRecorrenciaId }))
 
         const agendas = await AgendaModel.insertMany(documentos)
         await AcompanhamentoService.registrarConsulta(tenantId, agendaDTO.pacienteId, agendaDTO.profissionalId, datas[0])
@@ -328,7 +253,8 @@ export const AgendaService = {
     },
 
     // Registra (ou desfaz) o pagamento do paciente: do agendamento ou, em pacote com cobrança, de uma parcela dela.
-    async marcarPagamento(id, usuario, { pago, parcela }) {
+    // `comProfissional`: o paciente pagou ao profissional; o valor sai do repasse dele.
+    async marcarPagamento(id, usuario, { pago, parcela, comProfissional = false }) {
         const { tenantId } = usuario
         if (!QUEM_CONFIRMA.includes(usuario.role)) {
             throw new AppError('Só a recepção ou a administração marca o pagamento', 403)
@@ -357,7 +283,12 @@ export const AgendaService = {
             if (!plano && Number(agenda.financeiro?.valor) === 0) {
                 throw new AppError('Este atendimento é gratuito', 400)
             }
-            await AgendaModel.updateOne({ _id: id, tenantId }, { $set: { 'financeiro.pagoEm': pagoEm, 'financeiro.recebidoPor': recebidoPor } })
+            // Com o repasse já pago, mudar quem ficou com o dinheiro deixaria o acerto com o profissional errado.
+            const novoComProfissional = pago && !!comProfissional
+            if (agenda.comissao?.pagamentoId && novoComProfissional !== !!agenda.financeiro?.comProfissional) {
+                throw new AppError(COMISSAO_PAGA, 409)
+            }
+            await AgendaModel.updateOne({ _id: id, tenantId }, { $set: { 'financeiro.pagoEm': pagoEm, 'financeiro.recebidoPor': recebidoPor, 'financeiro.comProfissional': novoComProfissional } })
         }
         return await buscarCompleta(id, tenantId)
     },

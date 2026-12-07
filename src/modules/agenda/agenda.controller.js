@@ -48,8 +48,10 @@ export const AgendaController = {
 
     async marcarPagamento(req, reply) {
         const pago = req.body?.pago !== false
-        const agenda = await AgendaService.marcarPagamento(req.params.id, req.user, { pago, parcela: req.body?.parcela })
-        return reply.send({ data: agenda, message: pago ? 'Pagamento registrado' : 'Pagamento desfeito' })
+        const comProfissional = pago && req.body?.comProfissional === true
+        const agenda = await AgendaService.marcarPagamento(req.params.id, req.user, { pago, parcela: req.body?.parcela, comProfissional })
+        const message = !pago ? 'Pagamento desfeito' : comProfissional ? 'Registrado: o profissional recebeu. O valor será descontado do repasse dele.' : 'Pagamento registrado'
+        return reply.send({ data: agenda, message })
     },
 
     async confirmacoes(req, reply) {
