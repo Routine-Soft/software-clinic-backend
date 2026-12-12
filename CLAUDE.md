@@ -1,6 +1,6 @@
 # Sonelia (antigo softwareclinic): sistema para clínicas
 
-Dois repositórios irmãos em `~/Repositorios/`: **`softwareclinic-backend`** (este, API) e **`softwareclinic-frontend`** (site + sistema). As conversas costumam abrir aqui com o frontend como pasta adicional.
+Dois repositórios irmãos em `~/Repositorios/ProjetosPessoais/Sonelia/`: **`softwareclinic-backend`** (este, API) e **`softwareclinic-frontend`** (site + sistema). As conversas costumam abrir aqui com o frontend como pasta adicional.
 
 - Produção: API `https://api.sonelia.com.br` (container `sonelia` na OVH; atualizar com `~/atualizar.sh sonelia`, ver skill `deploy-servidor`); site `https://sonelia.com.br` (Vercel, push na `main` publica).
 - **O `.env` local aponta para o banco de produção.** Rotinas que mexem em dados ao subir (ex.: montar acompanhamentos antigos) só rodam com `NODE_ENV=production` (só o servidor tem).
@@ -26,8 +26,9 @@ Dois repositórios irmãos em `~/Repositorios/`: **`softwareclinic-backend`** (e
 - Mensagem nova da API: adicionar a tradução em `shared/utils/mensagens.en.js` **e** `mensagens.es.js` (ver `sonelia-traducoes`; terceiro idioma, espanhol, adicionado em 2026-10-23).
 
 ## Frontend (`../softwareclinic-frontend/src/`)
-- `modules/<entidade>/` (mesmos nomes do backend, mais `sala-espera`), `pages/` (Landing, Home, DashboardAdmin, PainelSuperAdmin, Afiliados, Termos), `components/` (Sidebar, Modal/ModalForm, CrudCard + `icones.jsx`, CampoSenha, IdiomaToggle, SeletorPais, DicaTela (tutorial curto no topo da tela, fecha e não volta)...), `i18n/`, `services/httpClient.js`, `styles/` (theme.css, ui.css).
-- Rotas em `App.jsx` (HashRouter); itens do menu em `components/Sidebar/Sidebar.jsx` (ícones em `menuIcones.jsx`).
+- `modules/<entidade>/` (mesmos nomes do backend, mais `sala-espera`), `pages/` (Landing, Home, PainelSuperAdmin, Afiliados, Termos), `components/` (Sidebar, Modal/ModalForm, CrudCard + `icones.jsx`, CampoSenha, IdiomaToggle, SeletorPais, DicaTela (tutorial curto no topo da tela, fecha e não volta)...), `i18n/`, `services/httpClient.js`, `styles/` (theme.css, ui.css).
+- Rotas em `App.jsx` (HashRouter). O menu lateral (`components/Sidebar/Sidebar.jsx`, ícones em `menuIcones.jsx`) tem só Página inicial, Sala de espera e Configurações; todo o resto (cadastros, WhatsApp, financeiro, conta, avaliações...) são ícones na tela Configurações (`APPS_CONFIGURACAO` em `modules/configuracao/configuracao.utils.js`). Quem não pode abrir vê o ícone apagado com "Só ...". O antigo Painel Admin (`/dashboard-admin`) redireciona para lá.
+- Avaliações pelo atendimento: se o serviço agendado é `modulo` NR-01 ou neuropsicológica, o prontuário mostra "Fazer avaliação" (`AvaliacaoDoAtendimento.jsx`).
 - **Prontuário não tem tela própria:** fica dentro de Pacientes (`PacienteADM`, botão "Abrir" = `ProntuarioModal`; `/prontuario` redireciona). A recepção vê Pacientes sem consultas e sem o botão. O histórico do prontuário é a "Jornada do paciente" (`HistoricoJornada.jsx`), ao lado da ficha.
 - Blog estático: `blog/` (`gerar.mjs` roda no `npm run dev`/`build`), páginas legais geradas também.
 - Checagem rápida: `npx eslint src` e `npx vite build` (na pasta do frontend).
