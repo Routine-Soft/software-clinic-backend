@@ -190,7 +190,8 @@ async function clinicaDoLink(slug) {
 }
 
 async function servicosDoLink(clinica) {
-    const servicos = await ServicoModel.find({ tenantId: clinica.tenantId, _id: { $in: clinica.link.servicoIds ?? [] }, preco: { $gt: 0 } }, 'nome preco')
+    // Só consultas avulsas: o pacote (mais de um atendimento) é vendido na clínica.
+    const servicos = await ServicoModel.find({ tenantId: clinica.tenantId, _id: { $in: clinica.link.servicoIds ?? [] }, preco: { $gt: 0 }, atendimentos: { $not: { $gt: 1 } } }, 'nome preco')
         .collation({ locale: 'pt', strength: 1 }).sort({ nome: 1 }).lean()
     return servicos.map((s) => ({ _id: String(s._id), nome: s.nome, preco: s.preco }))
 }

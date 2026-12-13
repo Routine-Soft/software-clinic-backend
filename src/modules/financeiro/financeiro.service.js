@@ -4,6 +4,7 @@ import CobrancaModel from '../cobranca/cobranca.model.js'
 import ConvenioModel, { pagaOPlano } from '../convenio/convenio.model.js'
 import ComissaoPagamentoModel from '../comissao/comissao-pagamento.model.js'
 import LancamentoModel from './lancamento.model.js'
+import PacoteModel from '../pacote/pacote.model.js'
 import {
     PERIODOS, hojeDiaPuro, inicioDoPeriodoDiaPuro, fimDoPeriodoDiaPuro, diaPuroDe, instanteDeBrasilia,
 } from '../shared/utils/dia-puro.js'
@@ -57,8 +58,11 @@ function formasDoAtendimento(agenda) {
 
 // Situação do pagamento de um atendimento realizado.
 //  pago | a_receber | convenio (o plano paga à clínica) | gratuito | pacote (cobrança à vista ou parcelada à parte)
+//  | pacote_sessao (sessão de um pacote do paciente, pago na venda)
 function situacaoDoAtendimento(agenda, planoPaga, cobranca) {
     const valor = agenda.financeiro?.valor ?? 0
+    // Sessão de um pacote já pago na venda: vale a parte dela no pacote.
+    if (agenda.pacoteId) return { situacao: 'pacote_sessao', pacote: agenda.pacoteId?.nome ?? null }
     if (cobranca) {
         const pagas = cobranca.parcelas.filter((p) => p.pagoEm).length
         return { situacao: 'pacote', parcelas: { pagas, total: cobranca.parcelas.length } }
@@ -95,14 +99,16 @@ async function numerosDoPeriodo(tenantId, { inicio, fim }) {
     return { faturamento, lucro: arredondar(faturamento - repasse - despesa) }
 }
 
-// Recebimentos registrados no período (caixa): atendimentos sem pacote e parcelas de pacotes.
+// Recebimentos registrados no período (caixa): atendimentos avulsos, parcelas de cobranças antigas, receitas avulsas
+// e pacotes vendidos, menos o que foi devolvido ao encerrar pacotes.
 async function recebidoNoPeriodo(tenantId, { inicio, fim }) {
     const desde = instanteDeBrasilia(inicio)
     const ate = instanteDeBrasilia(fim)
-    const [[atendimentos], [parcelas], [receitas]] = await Promise.all([
+    const [[atendimentos], [parcelas], [receitas], [pacotes], [devolucoes]] = await Promise.all([
         AgendaModel.aggregate([
             // O que o paciente pagou ao profissional não entrou no caixa da clínica: é acertado no repasse.
-            { $match: { tenantId, cobrancaId: null, 'financeiro.comProfissional': { $ne: true }, 'financeiro.pagoEm': { $gte: desde, $lt: ate } } },
+            // Sessão de pacote não entra: o dinheiro entrou na venda do pacote (somada abaixo).
+            { $match: { tenantId, cobrancaId: null, pacoteId: null, 'financeiro.comProfissional': { $ne: true }, 'financeiro.pagoEm': { $gte: desde, $lt: ate } } },
             {
                 $group: {
                     _id: null,
@@ -122,10 +128,19 @@ async function recebidoNoPeriodo(tenantId, { inicio, fim }) {
             { $match: { tenantId, tipo: 'receita', pagoEm: { $gte: desde, $lt: ate } } },
             { $group: { _id: null, total: { $sum: '$valor' }, quantidade: { $sum: 1 } } },
         ]),
+        // Pacotes vendidos (pagos no ato) e o que foi devolvido ao paciente ao encerrar um pacote.
+        PacoteModel.aggregate([
+            { $match: { tenantId, pagoEm: { $gte: desde, $lt: ate } } },
+            { $group: { _id: null, total: { $sum: '$valor' }, quantidade: { $sum: 1 } } },
+        ]),
+        PacoteModel.aggregate([
+            { $match: { tenantId, devolvido: { $gt: 0 }, encerradoEm: { $gte: desde, $lt: ate } } },
+            { $group: { _id: null, total: { $sum: '$devolvido' } } },
+        ]),
     ])
     return {
-        total: arredondar((atendimentos?.total ?? 0) + (parcelas?.total ?? 0) + (receitas?.total ?? 0)),
-        quantidade: (atendimentos?.quantidade ?? 0) + (parcelas?.quantidade ?? 0) + (receitas?.quantidade ?? 0),
+        total: arredondar((atendimentos?.total ?? 0) + (parcelas?.total ?? 0) + (receitas?.total ?? 0) + (pacotes?.total ?? 0) - (devolucoes?.total ?? 0)),
+        quantidade: (atendimentos?.quantidade ?? 0) + (parcelas?.quantidade ?? 0) + (receitas?.quantidade ?? 0) + (pacotes?.quantidade ?? 0),
     }
 }
 
@@ -139,7 +154,8 @@ export const FinanceiroService = {
 
         const [agendas, convenios, lancamentos, repassesPagos, recebido, anterior] = await Promise.all([
             AgendaModel.find({ tenantId, status: 'realizado', data: { $gte: inicio, $lt: fim } })
-                .select('data horaInicio horaFim pacienteId profissionalId servicoId convenioId financeiro comissao cobrancaId importado')
+                .select('data horaInicio horaFim pacienteId profissionalId servicoId convenioId financeiro comissao cobrancaId pacoteId importado')
+                .populate('pacoteId', 'nome')
                 .populate('pacienteId', 'nome')
                 .populate('profissionalId', 'nome')
                 .populate('servicoId', 'nome')
@@ -159,6 +175,16 @@ export const FinanceiroService = {
                 .lean(),
             recebidoNoPeriodo(tenantId, periodo),
             numerosDoPeriodo(tenantId, periodoAnterior(periodo)),
+        ])
+        const [pacotesVendidos, pacotesDevolvidos] = await Promise.all([
+            PacoteModel.find({ tenantId, pagoEm: { $gte: instanteDeBrasilia(inicio), $lt: instanteDeBrasilia(fim) } })
+                .populate('pacienteId', 'nome')
+                .populate('recebidoPor', 'nomeCompleto role')
+                .lean(),
+            PacoteModel.find({ tenantId, devolvido: { $gt: 0 }, encerradoEm: { $gte: instanteDeBrasilia(inicio), $lt: instanteDeBrasilia(fim) } })
+                .populate('pacienteId', 'nome')
+                .populate('encerradoPor', 'nomeCompleto')
+                .lean(),
         ])
 
         const convenioPorId = new Map(convenios.map((c) => [String(c._id), c]))
@@ -197,7 +223,7 @@ export const FinanceiroService = {
                     else formas.outras += f.valor
                 }
             } else if (planoPaga) formas.convenio += valor
-            else if (cobranca) formas.pacote += valor
+            else if (cobranca || agenda.pacoteId) formas.pacote += valor
             else formas.semForma += valor
 
             if (situacao.situacao === 'a_receber') {
@@ -311,7 +337,39 @@ export const FinanceiroService = {
             pagoPor: p.pagoPor?.nomeCompleto ?? null,
         }))
 
-        const extrato = [...entradas, ...linhasLancamento, ...saidasRepasse].sort((a, b) =>
+        // Pacotes: a venda entra no caixa no dia em que foi paga; a devolução sai no dia em que o pacote foi encerrado.
+        const linhasPacote = [
+            ...pacotesVendidos.map((p) => ({
+                _id: p._id,
+                tipo: 'entrada',
+                origem: 'pacote',
+                data: hojeDiaPuro(p.pagoEm),
+                hora: horaDeBrasilia(p.pagoEm),
+                paciente: p.pacienteId?.nome ?? null,
+                servico: p.nome,
+                atendimentos: p.atendimentos,
+                valor: arredondar(p.valor),
+                formaPagamento: p.formaPagamento,
+                situacao: 'pago',
+                pagoEm: p.pagoEm,
+                recebidoPor: p.recebidoPor ? { nome: p.recebidoPor.nomeCompleto, papel: p.recebidoPor.role } : null,
+            })),
+            ...pacotesDevolvidos.map((p) => ({
+                _id: `${p._id}-devolucao`,
+                tipo: 'saida',
+                origem: 'devolucao_pacote',
+                data: hojeDiaPuro(p.encerradoEm),
+                hora: horaDeBrasilia(p.encerradoEm),
+                paciente: p.pacienteId?.nome ?? null,
+                servico: p.nome,
+                valor: arredondar(p.devolvido),
+                situacao: 'pago',
+                pagoEm: p.encerradoEm,
+                pagoPor: p.encerradoPor?.nomeCompleto ?? null,
+            })),
+        ]
+
+        const extrato = [...entradas, ...linhasLancamento, ...saidasRepasse, ...linhasPacote].sort((a, b) =>
             new Date(b.data) - new Date(a.data) || String(b.hora ?? '').localeCompare(String(a.hora ?? '')))
 
         const lucro = faturamento - repasse - totaisDespesa.total

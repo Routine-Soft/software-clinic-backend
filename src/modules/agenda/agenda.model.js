@@ -64,6 +64,12 @@ const agendaSchema = new mongoose.Schema({
     },
     cobrancaId: { type: mongoose.Schema.Types.ObjectId, ref: 'cobrancas', default: null },
 
+    // Sessão de um pacote comprado pelo paciente (ver módulo `pacote`): já está paga pelo pacote (`financeiro.pagoEm`
+    // é o dia da venda) e vale a parte dela no pacote. Não entra de novo no caixa: o dinheiro entrou na venda.
+    pacoteId: { type: mongoose.Schema.Types.ObjectId, ref: 'pacotes', default: null },
+    // Falta numa sessão de pacote: a clínica decide se a sessão volta para o pacote (true) ou conta como usada.
+    pacoteSessaoDevolvida: { type: Boolean, default: false },
+
     // Marcado pelo próprio paciente no link de agendamento online (já pago pelo Mercado Pago da clínica).
     agendadoPeloLink: { type: Boolean, default: false },
 
@@ -76,6 +82,7 @@ const agendaSchema = new mongoose.Schema({
 
 agendaSchema.index({ tenantId: 1, profissionalId: 1, data: 1 })
 agendaSchema.index({ tenantId: 1, salaId: 1, data: 1 })
+agendaSchema.index({ tenantId: 1, pacoteId: 1 }, { partialFilterExpression: { pacoteId: { $type: 'objectId' } } })
 
 const AgendaModel = mongoose.models.agendas || mongoose.model('agendas', agendaSchema);
 

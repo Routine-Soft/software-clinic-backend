@@ -1,11 +1,17 @@
 import mongoose from 'mongoose'
 
 const servicoSchema = new mongoose.Schema({
-    // Todo serviço é uma consulta avulsa: cada agendamento tem o seu preço e o seu pagamento.
+    // O nome é livre: a clínica escreve "Consulta avulsa", "Pacote mensal"... quem decide se é pacote é `atendimentos`.
     nome: { type: String, required: true },
-    // Preço e comissão do atendimento particular. A comissão é o que o profissional recebe por atendimento
-    // realizado: um valor em reais ('valor') ou um percentual do valor cobrado ('percentual').
+    // Quantos atendimentos o serviço dá direito. 1 = consulta avulsa (cada agendamento tem o seu pagamento).
+    // Mais de 1 = pacote: o paciente paga tudo de uma vez e vai usando as sessões (ver módulo `pacote`).
+    atendimentos: { type: Number, default: 1, min: 1 },
+    // Preço total do serviço (no pacote, o valor do pacote inteiro) e comissão do atendimento particular. A comissão
+    // é o que o profissional recebe por atendimento realizado: um valor em reais ('valor') ou um percentual do valor
+    // cobrado ('percentual'); no pacote, sobre o valor de cada sessão (preço ÷ atendimentos).
     preco: { type: Number, required: true },
+    // Preço no cartão (crédito ou débito), quando a clínica cobra diferente. null = o mesmo preço para tudo.
+    precoCartao: { type: Number, default: null, min: 0 },
     // Serviço padrão do sistema, criado sozinho em cada clínica para a avaliação deste módulo (não pode ser excluído).
     // null = serviço cadastrado pela clínica.
     modulo: { type: String, enum: ['nr01', 'neuropsicologica', null], default: null },

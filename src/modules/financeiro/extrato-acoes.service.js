@@ -35,6 +35,10 @@ export const ExtratoAcoesService = {
     // Mudar o valor refaz o repasse percentual ainda não pago; o repasse já pago não muda.
     async editarAtendimento(id, usuario, body = {}) {
         const agenda = await buscarAtendimento(id, usuario.tenantId)
+        // Sessão de pacote: o valor e o pagamento são do pacote (corrige-se na tela do paciente).
+        if (agenda.pacoteId && ('valor' in body || 'formasPagamento' in body || typeof body.pago === 'boolean')) {
+            throw new AppError('Esta é uma sessão de pacote: o valor e o pagamento são os do pacote do paciente', 400)
+        }
 
         if ('valor' in body) {
             const valor = arredondar(Number(body.valor))

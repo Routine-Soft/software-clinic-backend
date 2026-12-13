@@ -10,12 +10,16 @@ import { regraDoServico, calcularComissao } from '../servico/servico.regras.js'
 import { AcompanhamentoService } from '../paciente/acompanhamento.service.js'
 import AppError from '../../errors/AppError.js'
 import { alertarPrimeiroAgendamento } from './primeiro-agendamento.alerta.js'
+import { PacoteService } from '../pacote/pacote.service.js'
 
 const COMISSAO_PAGA = 'O repasse deste atendimento já foi pago ao profissional'
 
 // Quem pode confirmar um atendimento na clínica em que a recepção confirma. É um controle sobre o repasse, por isso
 // o profissional não confirma o próprio atendimento (o médico dono da clínica entra como admin).
 const QUEM_CONFIRMA = ['admin', 'recepcao', 'super_admin']
+
+// O que a agenda mostra do pacote de uma sessão.
+const CAMPOS_PACOTE = 'nome atendimentos valor formaPagamento pagoEm encerradoEm'
 
 const LEMBRETE_VAZIO = { enviadoEm: null, mensagemId: null, situacao: null, erro: null }
 
@@ -27,6 +31,7 @@ async function buscarCompleta(id, tenantId) {
         .populate('servicoId')
         .populate('convenioId')
         .populate('cobrancaId')
+        .populate('pacoteId', CAMPOS_PACOTE)
 }
 
 // As datas dos agendamentos são "dia puro" gravado como meia-noite UTC. Por isso o dia da semana e o
@@ -114,6 +119,7 @@ export const AgendaService = {
             .populate('servicoId')
             .populate('convenioId')
             .populate('cobrancaId')
+            .populate('pacoteId', CAMPOS_PACOTE)
             .sort({ data: 1, horaInicio: 1 })
     },
 
@@ -128,6 +134,30 @@ export const AgendaService = {
 
     async createAgenda(body, tenantId) {
         const agendaDTO = createAgendaDTO(body)
+
+        // Sessão(ões) de um pacote já pago: o pacote decide o serviço e o valor de cada sessão.
+        // `repetir.quantidade`: agenda várias sessões de uma vez, uma por semana, no mesmo dia e horário.
+        if (agendaDTO.pacoteId) {
+            const quantidade = Math.max(1, Math.min(Number(body.repetir?.quantidade) || 1, 100))
+            const sessao = await PacoteService.sessoesDoPacote(agendaDTO.pacoteId, agendaDTO.pacienteId, tenantId, quantidade)
+            const base = { ...agendaDTO, ...sessao, financeiro: { ...sessao.financeiro, vencimento: agendaDTO.data } }
+            if (quantidade === 1) {
+                const agenda = await AgendaModel.create({ ...base, tenantId })
+                await AcompanhamentoService.registrarConsulta(tenantId, agenda.pacienteId, agenda.profissionalId, agenda.data)
+                return agenda
+            }
+            const inicio = new Date(agendaDTO.data)
+            const grupoRecorrenciaId = new mongoose.Types.ObjectId()
+            const documentos = Array.from({ length: quantidade }, (_, i) => {
+                const data = new Date(inicio.getTime() + i * 7 * 24 * 60 * 60 * 1000)
+                return { ...base, data, financeiro: { ...base.financeiro, vencimento: data }, tenantId, grupoRecorrenciaId }
+            })
+            const agendas = await AgendaModel.insertMany(documentos)
+            await AcompanhamentoService.registrarConsulta(tenantId, agendaDTO.pacienteId, agendaDTO.profissionalId, inicio)
+            await alertarPrimeiroAgendamento(tenantId, agendas.length)
+            return agendas
+        }
+
         const { plano, coparticipacao } = await regraDoConvenio(agendaDTO.convenioId, tenantId)
         agendaDTO.financeiro.coparticipacao = coparticipacao
         if (plano) {
@@ -172,11 +202,25 @@ export const AgendaService = {
         if (atual.status === 'realizado' && (trocaRegra || trocaValor)) {
             throw new AppError('Desmarque o atendimento como realizado antes de trocar o profissional, o serviço, o convênio ou o valor', 409)
         }
+        // Sessão de pacote: serviço, paciente e valor vêm do pacote. Trocar o dia de uma falta = reagendar a sessão.
+        if (atual.pacoteId) {
+            const trocaPaciente = 'pacienteId' in agendaDTO && String(agendaDTO.pacienteId) !== String(atual.pacienteId)
+            const trocaServico = 'servicoId' in agendaDTO && String(agendaDTO.servicoId) !== String(atual.servicoId)
+            if (trocaPaciente || trocaServico || trocaValor) {
+                throw new AppError('Esta é uma sessão de pacote: o paciente, o serviço e o valor não mudam', 409)
+            }
+            delete agendaDTO.financeiro
+            delete agendaDTO.convenioId
+        }
 
         // Lembrete já enviado vale para o horário antigo: com outro dia, horário ou paciente, um novo será enviado.
         const trocaDia = 'data' in agendaDTO && new Date(agendaDTO.data).getTime() !== atual.data?.getTime()
         const trocaHorario = trocaDia || ['horaInicio', 'pacienteId'].some((campo) => campo in agendaDTO && String(agendaDTO[campo] ?? null) !== String(atual[campo] ?? null))
         const alteracoes = trocaHorario ? { ...agendaDTO, lembrete: LEMBRETE_VAZIO } : { ...agendaDTO }
+        if (atual.pacoteId && atual.status === 'faltou' && trocaDia) {
+            if (atual.pacoteSessaoDevolvida) await PacoteService.cabeMaisUma(atual.pacoteId, tenantId)
+            Object.assign(alteracoes, { status: 'aguardando', pacoteSessaoDevolvida: false })
+        }
         // Editar o agendamento não mexe no pagamento: isso só muda por marcarPagamento.
         if (alteracoes.financeiro) {
             const trocaConvenio = 'convenioId' in agendaDTO && String(agendaDTO.convenioId ?? null) !== String(atual.convenioId ?? null)
@@ -245,9 +289,27 @@ export const AgendaService = {
             agenda.realizadoEm = null
             agenda.comissao = { valor: 0, percentual: null, pagamentoId: null }
         } else if (agenda.status === 'faltou') {
+            // A sessão tinha voltado para o pacote: só volta a ser desta consulta se o pacote ainda tiver lugar.
+            if (agenda.pacoteId && agenda.pacoteSessaoDevolvida) await PacoteService.cabeMaisUma(agenda.pacoteId, usuario.tenantId)
             voltarParaAguardando(agenda)
+            agenda.pacoteSessaoDevolvida = false
         }
 
+        await agenda.save()
+        return await buscarCompleta(agenda._id, usuario.tenantId)
+    },
+
+    // Falta numa sessão de pacote: a clínica decide se a sessão volta para o pacote (devolver) ou conta como usada.
+    async decidirFaltaDoPacote(id, usuario, devolver) {
+        if (!QUEM_CONFIRMA.includes(usuario.role)) {
+            throw new AppError('Só a recepção ou a administração decide a falta da sessão do pacote', 403)
+        }
+        const agenda = await AgendaModel.findOne({ _id: id, tenantId: usuario.tenantId })
+        if (!agenda) throw new AppError('Agendamento não encontrado', 404)
+        if (!agenda.pacoteId) throw new AppError('Este agendamento não é de um pacote', 400)
+        if (agenda.status !== 'faltou') throw new AppError('Só a sessão marcada como falta pode voltar para o pacote', 400)
+        if (!devolver && agenda.pacoteSessaoDevolvida) await PacoteService.cabeMaisUma(agenda.pacoteId, usuario.tenantId)
+        agenda.pacoteSessaoDevolvida = !!devolver
         await agenda.save()
         return await buscarCompleta(agenda._id, usuario.tenantId)
     },
@@ -264,6 +326,9 @@ export const AgendaService = {
             throw new AppError('Agendamento não encontrado', 404)
         }
 
+        if (agenda.pacoteId) {
+            throw new AppError('Esta sessão já foi paga no pacote', 400)
+        }
         const pagoEm = pago ? new Date() : null
         const recebidoPor = pago ? usuario.id : null
         if (agenda.cobrancaId) {

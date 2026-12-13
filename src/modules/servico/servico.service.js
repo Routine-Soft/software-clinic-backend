@@ -6,7 +6,7 @@ import { ehBrasil } from '../shared/utils/pais.js'
 import { createServicoDTO, updateServicoDTO } from './servico.dto.js'
 import AppError from '../../errors/AppError.js'
 
-const CAMPOS_DE_PRECO = ['preco', 'comissao', 'comissaoTipo', 'tabelaConvenios']
+const CAMPOS_DE_PRECO = ['atendimentos', 'preco', 'precoCartao', 'comissao', 'comissaoTipo', 'tabelaConvenios']
 
 function validarRegra({ preco, comissao, comissaoTipo }, onde) {
     const valorPreco = Number(preco)
@@ -30,7 +30,21 @@ function validarRegra({ preco, comissao, comissaoTipo }, onde) {
 
 // Regra padrão e a de cada convênio da tabela (convênio desta clínica, sem repetir).
 async function validarPrecos(servico, tenantId) {
-    validarRegra(servico, 'da regra padrão')
+    const atendimentos = Number(servico.atendimentos ?? 1)
+    if (!Number.isInteger(atendimentos) || atendimentos < 1 || atendimentos > 100) {
+        throw new AppError('Informe o número de atendimentos (de 1 a 100)', 400)
+    }
+    if (servico.precoCartao !== null && servico.precoCartao !== undefined) {
+        const cartao = Number(servico.precoCartao)
+        if (!Number.isFinite(cartao) || cartao < 0) {
+            throw new AppError('Informe um preço no cartão válido, ou deixe em branco para usar o mesmo preço', 400)
+        }
+    }
+    if (servico.preco === '' || servico.preco === null || !Number.isFinite(Number(servico.preco)) || Number(servico.preco) < 0) {
+        throw new AppError('Informe um preço válido da regra padrão', 400)
+    }
+    // No pacote, o repasse em reais é por sessão: compara com o valor de cada sessão.
+    validarRegra({ ...servico, preco: Number(servico.preco) / atendimentos }, 'da regra padrão')
 
     const tabela = servico.tabelaConvenios ?? []
     const ids = tabela.map((linha) => String(linha.convenioId))

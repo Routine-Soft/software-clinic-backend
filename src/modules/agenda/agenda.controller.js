@@ -46,6 +46,15 @@ export const AgendaController = {
         })
     },
 
+    async decidirFaltaDoPacote(req, reply) {
+        const devolver = req.body?.devolver === true
+        const agenda = await AgendaService.decidirFaltaDoPacote(req.params.id, req.user, devolver)
+        return reply.send({
+            data: agenda,
+            message: devolver ? 'Sessão devolvida ao pacote' : 'Sessão contada como usada',
+        })
+    },
+
     async marcarPagamento(req, reply) {
         const pago = req.body?.pago !== false
         const comProfissional = pago && req.body?.comProfissional === true

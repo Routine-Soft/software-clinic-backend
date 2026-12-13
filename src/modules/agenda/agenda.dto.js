@@ -8,11 +8,12 @@ export function createAgendaDTO(body) {
         profissionalId: body.profissionalId,
         servicoId: body.servicoId,
         convenioId: body.convenioId || null,
+        pacoteId: body.pacoteId || null,
         financeiro: {
-            valor: body.financeiro.valor,
-            vencimento: body.financeiro.vencimento,
-            parcelamento: body.financeiro.parcelamento || 1,
-            formasPagamento: body.financeiro.formasPagamento || [],
+            valor: body.financeiro?.valor,
+            vencimento: body.financeiro?.vencimento ?? body.data,
+            parcelamento: body.financeiro?.parcelamento || 1,
+            formasPagamento: body.financeiro?.formasPagamento || [],
         },
     }
 }

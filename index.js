@@ -13,6 +13,7 @@ import { convenioRoutes } from "./src/modules/convenio/convenio.routes.js";
 import { empresaRoutes } from "./src/modules/empresa/empresa.routes.js";
 import { avaliacaoNr01Routes } from "./src/modules/avaliacao-nr01/avaliacao-nr01.routes.js";
 import { servicoRoutes } from "./src/modules/servico/servico.routes.js";
+import { pacoteRoutes } from "./src/modules/pacote/pacote.routes.js";
 import { agendaRoutes } from "./src/modules/agenda/agenda.routes.js";
 import { reuniaoRoutes } from "./src/modules/reuniao/reuniao.routes.js";
 import { indicacaoRoutes } from "./src/modules/indicacao/indicacao.routes.js";
@@ -80,6 +81,7 @@ await fastify.register(convenioRoutes, { prefix: '/api' })
 await fastify.register(empresaRoutes, { prefix: '/api' })
 await fastify.register(avaliacaoNr01Routes, { prefix: '/api' })
 await fastify.register(servicoRoutes, { prefix: '/api' })
+await fastify.register(pacoteRoutes, { prefix: '/api' })
 await fastify.register(agendaRoutes, { prefix: '/api' })
 await fastify.register(configuracaoRoutes, { prefix: '/api' })
 await fastify.register(linkAgendamentoRoutes, { prefix: '/api' })
